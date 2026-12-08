@@ -57,10 +57,14 @@ D8  ─► PIEZO ───── GND
 
 ```cpp
 // Activity 16 - Serial Command Interpreter
+// Fixed: commands now run even when the Serial Monitor sends no line ending
+// (e.g. Tinkercad). A 50 ms pause after typing ends the command.
 #include <string.h>
+#include <ctype.h>
 
 const int LED_PINS[2] = {9, 10};
 const int BUZZER_PIN = 8;
+const unsigned long LINE_TIMEOUT_MS = 50;   // idle gap that ends a command
 
 struct LedTask {
   int togglesLeft;
@@ -72,6 +76,7 @@ LedTask tasks[2] = {{0, 0, 0, 0}, {0, 0, 0, 0}};
 
 char line[40];
 int lineLen = 0;
+unsigned long lastCharAt = 0;
 
 void setLed(int i, int v) {
   tasks[i].level = v;
@@ -178,21 +183,30 @@ void updateTasks() {
   }
 }
 
+void finishLine() {
+  if (lineLen > 0) {
+    line[lineLen] = '\0';
+    processLine(line);
+    lineLen = 0;
+  }
+}
+
 void readSerial() {
   while (Serial.available() > 0) {
     char c = Serial.read();
+    lastCharAt = millis();
     if (c == '\n' || c == '\r') {
-      if (lineLen > 0) {
-        line[lineLen] = '\0';
-        processLine(line);
-        lineLen = 0;
-      }
+      finishLine();
     } else if (lineLen < (int)sizeof(line) - 1) {
       line[lineLen++] = c;
     } else {
       Serial.println("ERROR: line too long");
       lineLen = 0;
     }
+  }
+  // No line ending received (e.g. Tinkercad): a short pause ends the command
+  if (lineLen > 0 && millis() - lastCharAt > LINE_TIMEOUT_MS) {
+    finishLine();
   }
 }
 
