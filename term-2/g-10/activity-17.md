@@ -27,7 +27,7 @@ Build an electronic door lock using a **4×4 keypad** and a **servo** as the bol
 
 ## Solution
 
-* **Keypad library:** `keypad.getKey()` returns the pressed character, or `NO_KEY` (0). Scanning rows and columns is handled by the library.
+* **Keypad scanning:** Tinkercad does not include the `Keypad` library, so the code scans the keypad itself. Rows are outputs (normally HIGH) and columns are `INPUT_PULLUP` inputs. Each row is pulled LOW in turn, and a column that reads LOW shows which key is pressed. `getKey()` returns the pressed character once per press (after 20 ms of debounce), or `NO_KEY` (0).
 * **Input buffer:** `char input[5]` plus `inLen`. Digits are added up to 4. `#` submits the code.
 * **Modes:** `NORMAL`, `CHG_OLD` (verify old code), `CHG_NEW1`, `CHG_NEW2`.
 * **Timers:** `openUntil` (auto-lock) and `lockoutUntil` (penalty) are compared with `millis()`.
@@ -60,12 +60,13 @@ D11 ─► PIEZO ── GND
 
 ```cpp
 // Activity 17 - Keypad Door Lock
-#include <Keypad.h>
+// Tinkercad has no Keypad library, so the keypad is scanned by hand.
 #include <Servo.h>
 #include <EEPROM.h>
 
 const byte ROWS = 4;
 const byte COLS = 4;
+const char NO_KEY = 0;
 char keys[ROWS][COLS] = {
   {'1', '2', '3', 'A'},
   {'4', '5', '6', 'B'},
@@ -74,7 +75,40 @@ char keys[ROWS][COLS] = {
 };
 byte rowPins[ROWS] = {9, 8, 7, 6};
 byte colPins[COLS] = {5, 4, 3, 2};
-Keypad keypad = Keypad(makeKeymap(keys), rowPins, colPins, ROWS, COLS);
+
+// Drive one row LOW at a time; a pressed key pulls its column LOW.
+char scanKeypad() {
+  for (int r = 0; r < ROWS; r++) {
+    digitalWrite(rowPins[r], LOW);
+    for (int c = 0; c < COLS; c++) {
+      if (digitalRead(colPins[c]) == LOW) {
+        digitalWrite(rowPins[r], HIGH);
+        return keys[r][c];
+      }
+    }
+    digitalWrite(rowPins[r], HIGH);
+  }
+  return NO_KEY;
+}
+
+// Returns a key once per press (debounced), otherwise NO_KEY.
+char getKey() {
+  static char lastKey = NO_KEY;
+  static unsigned long changedAt = 0;
+  static bool reported = false;
+  char k = scanKeypad();
+  if (k != lastKey) {
+    lastKey = k;
+    changedAt = millis();
+    reported = false;
+    return NO_KEY;
+  }
+  if (k != NO_KEY && !reported && millis() - changedAt > 20) {
+    reported = true;
+    return k;
+  }
+  return NO_KEY;
+}
 
 const int SERVO_PIN = 10;
 const int GREEN_PIN = A1;
@@ -175,6 +209,11 @@ void submit() {
 }
 
 void setup() {
+  for (int r = 0; r < ROWS; r++) {
+    pinMode(rowPins[r], OUTPUT);
+    digitalWrite(rowPins[r], HIGH);
+  }
+  for (int c = 0; c < COLS; c++) pinMode(colPins[c], INPUT_PULLUP);
   pinMode(GREEN_PIN, OUTPUT);
   pinMode(RED_PIN, OUTPUT);
   pinMode(BUZZER_PIN, OUTPUT);
@@ -202,7 +241,7 @@ void loop() {
   if (lockedOut) digitalWrite(RED_PIN, (now / 250) % 2);
   else digitalWrite(RED_PIN, (long)(redFlashUntil - now) > 0 ? (now / 100) % 2 : LOW);
 
-  char k = keypad.getKey();
+  char k = getKey();
   if (k == NO_KEY) return;
   if (lockedOut) {
     Serial.println("Keypad locked - please wait");

@@ -44,6 +44,8 @@ Build a 4-function calculator using a **4×4 keypad** and a **16×2 I2C LCD**.
 
 Example: `12 + 3 * 4` → pass 1: `12 + 12` → pass 2: `24`.
 
+**Keypad:** Tinkercad does not include the `Keypad` library, so the code scans the keypad itself. Rows are outputs (normally HIGH) and columns are `INPUT_PULLUP` inputs. Each row is pulled LOW in turn, and a column that reads LOW shows which key is pressed. A key is reported once per press, after it has been steady for 20 ms (debounce).
+
 **LCD:** the Tinkercad I2C LCD uses the `Adafruit_LiquidCrystal` library at address 0 (0x20). To avoid flicker, the whole display is redrawn only when something changes.
 
 ## Pin Diagram
@@ -70,11 +72,12 @@ D10 ─► PIEZO ── GND
 
 ```cpp
 // Activity 18 - Keypad Calculator with Operator Precedence
-#include <Keypad.h>
+// Tinkercad has no Keypad library, so the keypad is scanned by hand.
 #include <Adafruit_LiquidCrystal.h>
 
 const byte ROWS = 4;
 const byte COLS = 4;
+const char NO_KEY = 0;
 char keys[ROWS][COLS] = {
   {'1', '2', '3', 'A'},
   {'4', '5', '6', 'B'},
@@ -83,8 +86,41 @@ char keys[ROWS][COLS] = {
 };
 byte rowPins[ROWS] = {9, 8, 7, 6};
 byte colPins[COLS] = {5, 4, 3, 2};
-Keypad keypad = Keypad(makeKeymap(keys), rowPins, colPins, ROWS, COLS);
 Adafruit_LiquidCrystal lcd(0);
+
+// Drive one row LOW at a time; a pressed key pulls its column LOW.
+char scanKeypad() {
+  for (int r = 0; r < ROWS; r++) {
+    digitalWrite(rowPins[r], LOW);
+    for (int c = 0; c < COLS; c++) {
+      if (digitalRead(colPins[c]) == LOW) {
+        digitalWrite(rowPins[r], HIGH);
+        return keys[r][c];
+      }
+    }
+    digitalWrite(rowPins[r], HIGH);
+  }
+  return NO_KEY;
+}
+
+// Returns a key once per press (debounced), otherwise NO_KEY.
+char getKey() {
+  static char lastKey = NO_KEY;
+  static unsigned long changedAt = 0;
+  static bool reported = false;
+  char k = scanKeypad();
+  if (k != lastKey) {
+    lastKey = k;
+    changedAt = millis();
+    reported = false;
+    return NO_KEY;
+  }
+  if (k != NO_KEY && !reported && millis() - changedAt > 20) {
+    reported = true;
+    return k;
+  }
+  return NO_KEY;
+}
 
 const int BUZZER_PIN = 10;
 const int MAXN = 8;
@@ -205,6 +241,11 @@ void onEquals() {
 }
 
 void setup() {
+  for (int r = 0; r < ROWS; r++) {
+    pinMode(rowPins[r], OUTPUT);
+    digitalWrite(rowPins[r], HIGH);
+  }
+  for (int c = 0; c < COLS; c++) pinMode(colPins[c], INPUT_PULLUP);
   pinMode(BUZZER_PIN, OUTPUT);
   Serial.begin(9600);
   lcd.begin(16, 2);
@@ -216,7 +257,7 @@ void setup() {
 }
 
 void loop() {
-  char k = keypad.getKey();
+  char k = getKey();
   if (k == NO_KEY) return;
   tone(BUZZER_PIN, 1800, 25);
 
